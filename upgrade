@@ -1,0 +1,210 @@
+Inplace upgrade from Rhel7 to Rhel8
+
+
+#######Stop salt-minion
+
+Fromn vcenter use the following in the comments so it can keep the snapshot for a week:
+
+ / LLSPSH
+
+--------------------------
+
+systemctl stop salt-minion
+
+#######Check file systems:
+
+/ - 7GB
+/var - 9GB
+
+#######Remove the existing subscription / Remove all old kernels except the last one:
+
+subscription-manager unsubscribe --all
+subscription-manager clean
+
+package-cleanup --oldkernels --count=1
+
+or
+
+yum remove kernel-devel-3.10.0-1160.118.1.el7.x86_64 kernel-3.10.0-1160.118.1.el7.x86_64 kernel-devel-3.10.0-1160.114.2.el7.x86_64 kernel-3.10.0-1160.114.2.el7.x86_64
+
+#######Add proxy settings and subscribe to rhel7 repos (install network manager if necesarry to fix the interface names)
+
+remove katello
+
+vi /etc/rhsm/rhsm.conf
+
+
+subscription-manager register
+
+Subscription credentials:
+uxos@mobilkom.at
+rhuxos
+
+subscription-manager repos --enable rhel-7-server-rpms
+subscription-manager repos --enable rhel-7-server-extras-rpms
+
+===============================
+in case of issues like:
+
+Unable to verify server's identity: EOF occurred in violation of protocol (_ssl.c:618)
+
+replace the rhsm file:
+
+cp rhsm.conf.rpmnew rhsm.conf
+
+
+#######Install leap:
+
+yum install leapp -y
+
+#######Fix the root sim link, shoud not have / also remove floppy pata_acpi since it is detected as issue by leap / remove python36
+
+cd /
+
+ls -l / | grep ^l
+ 
+ln -snf root root_home
+ 
+rmmod floppy pata_acpi
+modprobe -r floppy pata_acpi
+
+yum remove python36* -y
+ 
+leapp answer --section remove_pam_pkcs11_module_check.confirm=True
+
+/etc/ssh/sshd_config
+PermitRootLogin yes
+
+#######Run pre-checks / fix if any existing issues
+
+leapp preupgrade --target 8.10
+
+
+#######After the update / remove all el7 packages + leap and python2
+
+yum update --allowerasing
+
+vi /etc/yum.conf (remove last 3 rows (exceptions))
+ 
+cd /lib/modules && ls -d *.el7*
+
+[ -x /usr/sbin/weak-modules ] && /usr/sbin/weak-modules --remove-kernel 3.10.0-1160.119.1.el7.x86_64
+
+yum remove leapp-* python2-leapp*
+ 
+yum remove kernel-workaround $(rpm -qa | grep \.el7 | grep -vE 'gpg-pubkey|libmodulemd|katello-ca-consumer')
+
+rpm -qa | grep el7
+
+remove proxy
+subscription-manager unsubscribe --all
+subscription-manager clean
+salt-call state.highstate
+
+yum install vdo -y
+/opt/pbis/bin/domainjoin-cli leave
+yum remove pbis* -y
+
+istall ipa
+
+====================================
+upgrade ot Rhel 9
+====================================
+
+
+systemctl stop salt-minion.service
+subscription-manager unregister
+subscription-manager clean
+yum remove katello*
+
+vi /etc/rhsm/rhsm.conf
+
+subscription-manager register
+
+Subscription credentials:
+uxos@mobilkom.at
+rhuxos
+
+update-crypto-policies --set LEGACY
+ 
+dnf install leapp-upgrade
+
+cd /
+
+ls -l / | grep ^l
+ 
+ln -snf root root_home
+ 
+rmmod floppy pata_acpi
+modprobe -r floppy pata_acpi
+
+leapp preupgrade --target 9.6
+
+
+#######Leave pbis domain and remove packages, integrate system in IPA (if necesarry)
+
+
+
+###### After update to 9.6
+
+
+systemctl stop salt-minion
+subscription-manager unregister
+subscription-manager clean
+vi /etc/rhsm/rhsm.conf (remove proxy)
+salt-call state.highstate
+yum update --allowerasing
+
+dnf config-manager --save --setopt exclude=''
+ 
+rpm -qa | grep -e '\.el[78]' | grep -vE '^(gpg-pubkey|libmodulemd|katello-ca-consumer)' | sort
+ 
+dnf remove $(rpm -qa | grep \.el[78] | grep -vE 'gpg-pubkey|libmodulemd|katello-ca-consumer')
+ 
+rm -rf /var/log/leapp /root/tmp_leapp_py3 /var/lib/leapp
+
+rm /boot/vmlinuz-*rescue* /boot/initramfs-*rescue*
+ 
+/usr/lib/kernel/install.d/51-dracut-rescue.install add "$(uname -r)" /boot "/boot/vmlinuz-$(uname -r)"
+
+lsinitrd /boot/initramfs-*rescue*.img | grep -qm1 "$(uname -r)/kernel/" && echo "OK" || echo "FAIL"
+
+reboot
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+####### Interface names fix
+
+vi /etc/default/grub (remove eth naming)
+
+grub2-mkconfig -o /boot/grub2/grub.cfg
+
+check if udev rules for the interfaces / remove
+
+install NetworkManager after subscription
+
+nmcli connection modify "eth0" connection.interface-name "eno0"
+
+reboot
+
+
+
+
