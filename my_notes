@@ -1,0 +1,70 @@
+#####Rhel7 to 8 upgtrade  
+#
+yum update -y
+subscription-manager list --installed
+subscription-manager repos --enable rhel-7-server-rpms
+subscription-manager repos --enable rhel-7-server-extras-rpms
+subscription-manager release --unset
+yum versionlock clear
+yum install leep-upgrade
+yum repolist
+yum versionlock clear
+yum install leapp-upgrade
+yum update
+reboot
+subscription-manager repos --list-enabled | grep "^Repo ID"
+ulimit -n 16384
+leapp preupgrade --target 8.10
+reboot
+leapp preupgrade --target 8.10
+dnf install cockpit-leapp
+#leapp answer --section remove_pam_pkcs11_module_check.confirm=False
+leapp answer --section remove_pam_pkcs11_module_check.confirm=True
+sudo modprobe -r floppy pata_acpi
+leapp preupgrade --target 8.10
+cat /var/log/leapp/answerfile
+dnf install cockpit-leapp
+modprobe -r floppy pata_acpi
+leapp preupgrade --target 8.10
+leapp answer --section remove_pam_pkcs11_module_check.confirm=False
+leapp upgrade --target 8.10
+cat /var/log/leapp/answerfile
+reboot
+#rmove old kernels
+dnf remove --oldinstallonly
+#############8 to 9 upgrade
+yum update -y
+reboot
+subscription-manager repos --enable rhel-8-for-x86_64-baseos-rpms --enable rhel-8-for-x86_64-appstream-rpms
+rm -rf /usr/share/leapp-repository/repositories
+
+#
+https://access.redhat.com/discussions/b869d8a9-3d73-4c61-9424-fa7bedfd9ebf
+#
+dnf install leapp-upgrade should work, so need to find out what is stopping it. I suggest you check the /etc/os-release file which it is complaining about. I have a RHEL8 server that includes the line PLATFORM_ID="platform:el8" though there might be other problems if you have edited it previously. Also does running dnf versionlock clear make any difference? I also you check for exclude entries in /etc/dnf/dnf.conf - if you previously updated from RHEL7 there may excludes left over from that which are causing problems.
+#
+subscription-manager repos --list-enabled | grep "^Repo ID"
+leapp preupgrade --target
+leapp preupgrade --enablerepo rhel-9-for-x86_64-rt-rpms
+dnf install cockpit-leapp
+#vi /etc/ssh/sshd_config
+#PermitRootLogin yes    #rootlogin is required        <<<<====== add a comment in same line then it gets allowed
+systemctl restart sshd
+leapp preupgrade
+leapp upgrade
+dnf remove --oldinstallonly
+#######issues from second upgrade#########
+subscription-manager release --set 8.10
+dnf install 'dnf-command(versionlock)'
+dnf versionlock clear
+rm -rf /usr/share/leapp-repository/repositories
+########https://access.redhat.com/solutions/6997040
+yum install leapp-upgrade
+/bin/rpm -qa --queryformat '%{NAME}|%{VERSION}|%{RELEASE}|%|EPOCH?{%{EPOCH}}:{0}||%|PACKAGER?{%{PACKAGER}}:{(none)}||%|ARCH?{%{ARCH}}:{}||%|DSAHEADER?{%{DSAHEADER:pgpsig}}:{%|RSAHEADER?{%{RSAHEADER:pgpsig}}:{(none)}|}|\n'  > /tmp/rpm_qa.out
+#######if grub error
+#https://unix.stackexchange.com/questions/434446/etc-default-grub-line-60-terminal-output-command-not-found
+###############
+
+
+
+
