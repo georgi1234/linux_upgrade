@@ -1,0 +1,126 @@
+pvs
+vgextend vg_sys /dev/sda5
+pvs
+df -hg
+df -h
+yum update
+ls -l / | grep ^l
+subscription-manager unregister
+subscription-manager clean
+rpm -qa | grep katel
+rpm -e katello-ca-consumer-xxxxxxx-1.0-1.noarch
+vi /etc/rhsm/rhsm.conf
+subscription-manager register
+yum repolist
+subscription-manager list
+yum repolist
+subscription-manager refresh
+subscription-manager repos --enable rhel-7-server-rpms
+subscription-manager repos --enable rhel-7-server-extras-rpms
+yum repolist
+w
+history
+reboot
+vi /etc/yum.conf
+less /var/log/leapp/leapp-report.txt
+w
+yum repolist
+yum update
+yum install leapp
+ leapp preupgrade --target 8.10
+vi /etc/ssh/sshd_config
+ls -l / | grep ^l
+cd /
+ln -snf root_home root
+ls -l / | grep ^l
+ln -snf root_home/ root
+ls -l / | grep ^l
+ls -lah
+pwd
+ln -snf root root_home
+ll
+ls -l / | grep ^l
+leapp answer --section remove_pam_pkcs11_module_check.confirm=True
+rmmod floppy pata_acpi
+modprobe -r floppy pata_acpi
+rpm -qa | grep kernel | grep dev
+uname -a
+yum remove kernel-devel-3.10.0-1160.102.1.el7.x86_64 kernel-devel-3.10.0-1160.114.2.el7.x86_64
+ leapp preupgrade --target 8.10
+less /var/log/leapp/leapp-report.txt
+df -h
+lvextend -r -L+5G /dev/mapper/vg_sys-var
+ leapp preupgrade --target 8.10
+ leapp upgrade --target 8.10
+pvs
+lvs
+df -h
+lvextend -r -L+2G /dev/mapper/vg_sys-root
+less /var/log/leapp/leapp-upgrade.log
+ leapp upgrade --target 8.10
+less /var/log/leapp/leapp-upgrade.log
+less /var/log/leapp/leapp-report.txt
+rep -oP "from package \K.*" /var/log/leapp/leapp-upgrade.log | sort -u
+grep -oP "from package \K.*" /var/log/leapp/leapp-upgrade.log | sort -u
+yum remove python36-chardet-3.0.4-1.el7.noarch python36-idna-2.10-1.el7.noarch python36-jinja2-2.11.1-1.el7.noarch python36-markupsafe-0.23-3.el7.x86_64 python36-pycurl-7.43.0-7.el7.x86_64 python36-PyYAML-3.13-1.el7.x86_64 python36-requests-2.14.2-2.el7.noarch python36-six-1.14.0-3.el7.noarch python36-urllib3-1.25.6-2.el7.noarch
+ leapp upgrade --target 8.10
+reboot
+cat /etc/redhat-
+cat /etc/redhat-release
+subscription-manager unregister
+subscription-manager clean
+vi /etc/rhsm/rhsm.conf
+watch -n1 "service salt-minion status"
+subscription-manager list
+yum repolist
+yum update --allowerasing
+yum repolist
+df -h
+vi /etc/fstab
+mount -a
+systemctl daemon-reload
+df -h
+rpm -qa | grep kernel
+reboot
+w
+df -h
+cronyc sources
+chronyc sources
+vi /etc/chrony.conf
+systemctl restart chronyc
+systemctl restart chronyd.service
+chronyc sources
+tail -f /var/log/messages
+ll /etc/chrony.keys
+df -h
+ps -ef
+ll /home
+id q396533
+id q395849
+yum install openvm-tools
+rpm -qa | grep opne
+rpm -qa | grep open
+yum install open-vm-tools
+poweroff
+?? -?
+df -h
+ll /archive/
+ll
+rm root_home
+ll
+rm %1
+ll
+rm katello-ca-consumer-latest.noarch.rpm
+ll
+w
+dmesg
+date
+chronyc sources
+chronyc sync
+chronyc tracking
+df -m
+dmesg -T
+exit
+cat /etc/rhsm/rhsm.conf
+history
+
