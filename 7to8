@@ -60,7 +60,7 @@ less /var/log/leapp/leapp-upgrade.log
  leapp upgrade --target 8.10
 less /var/log/leapp/leapp-upgrade.log
 less /var/log/leapp/leapp-report.txt
-rep -oP "from package \K.*" /var/log/leapp/leapp-upgrade.log | sort -u
+grep -oP "from package \K.*" /var/log/leapp/leapp-upgrade.log | sort -u
 grep -oP "from package \K.*" /var/log/leapp/leapp-upgrade.log | sort -u
 yum remove python36-chardet-3.0.4-1.el7.noarch python36-idna-2.10-1.el7.noarch python36-jinja2-2.11.1-1.el7.noarch python36-markupsafe-0.23-3.el7.x86_64 python36-pycurl-7.43.0-7.el7.x86_64 python36-PyYAML-3.13-1.el7.x86_64 python36-requests-2.14.2-2.el7.noarch python36-six-1.14.0-3.el7.noarch python36-urllib3-1.25.6-2.el7.noarch
  leapp upgrade --target 8.10
