@@ -1,6 +1,8 @@
 #####
 sed -i '/pam_pkcs11/s/^/#/' /etc/pam.d/system-auth
 sed -i '/pam_pkcs11/s/^/#/' /etc/pam.d/password-auth
+sudo leapp answer --section remove_pam_pkcs11_module_check.confirm=True
+modprobe -r pata_acpi
 disable selinux
 permit ssh root login
 
