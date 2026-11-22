@@ -1,3 +1,9 @@
+#####
+sed -i '/pam_pkcs11/s/^/#/' /etc/pam.d/system-auth
+sed -i '/pam_pkcs11/s/^/#/' /etc/pam.d/password-auth
+disable selinux
+permit ssh root login
+
 pvs
 vgextend vg_sys /dev/sda5
 pvs
