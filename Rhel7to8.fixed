@@ -1,0 +1,285 @@
+#!/usr/bin/env bash
+#
+# rhel7to8.sh - in-place upgrade of RHEL 7.9 to RHEL 8 using Red Hat Leapp
+#
+# Workflow (run in this order, as root, preferably from a console / iLO / hypervisor):
+#   1. rhel7to8.sh check        read-only sanity checks
+#   2. rhel7to8.sh prepare      update to latest 7.9, enable repos, install leapp
+#   3. rhel7to8.sh preupgrade   run "leapp preupgrade", report inhibitors
+#   4. rhel7to8.sh upgrade      run "leapp upgrade" + reboot (point of no return)
+#   5. rhel7to8.sh post         verification, run on RHEL 8 after the upgrade
+#
+# Notes:
+#   * Supported by Red Hat only for RHEL (not CentOS/Rocky/Alma - use ELevate there).
+#   * ALWAYS take a full backup / VM snapshot before step 4. There is no rollback.
+#   * Compatible with bash 4.2 (RHEL 7 default).
+
+set -Eeuo pipefail
+export LC_ALL=C
+
+readonly SCRIPT_NAME="${0##*/}"
+readonly LOG_FILE="/var/log/rhel7to8-upgrade.log"
+readonly LOCK_FILE="/var/run/rhel7to8.lock"
+readonly STATE_POINTER="/root/.rhel7to8-state-dir"
+readonly LEAPP_REPORT="/var/log/leapp/leapp-report.txt"
+readonly DEFAULT_TARGET="8.10"
+readonly MIN_FREE_VAR_MB=5120
+readonly MIN_FREE_BOOT_MB=100
+
+TARGET="$DEFAULT_TARGET"
+ASSUME_YES=0
+AUTO_REBOOT=0
+FIX_KNOWN=0
+
+# --------------------------------------------------------------------------
+# Logging helpers
+# --------------------------------------------------------------------------
+log() {
+    local level=$1
+    shift
+    local line
+    line=$(printf '%s [%-5s] %s' "$(date '+%F %T')" "$level" "$*")
+    printf '%s\n' "$line" >&2
+    printf '%s\n' "$line" >> "$LOG_FILE" 2>/dev/null || true
+}
+
+info() { log INFO "$@"; }
+warn() { log WARN "$@"; }
+die()  { log ERROR "$@"; exit 1; }
+
+trap 'rc=$?; log ERROR "Command failed at line ${LINENO} (exit code ${rc})"' ERR
+
+usage() {
+    cat <<EOF
+Usage: ${SCRIPT_NAME} <command> [options]
+
+Commands:
+  check       Read-only sanity checks (OS, arch, subscription, disk space)
+  prepare     Update to latest RHEL 7.9, enable repos, install Leapp
+  preupgrade  Run "leapp preupgrade" and summarise inhibitors (no system changes)
+  upgrade     Run "leapp upgrade" (point of no return) and reboot into RHEL 8
+  post        Post-upgrade verification (run on RHEL 8 after the upgrade)
+
+Options:
+  -t, --target VER   Target RHEL 8 minor version (default: ${DEFAULT_TARGET})
+  -y, --yes          Do not ask for confirmation
+  -r, --reboot       Reboot automatically when required
+      --fix-known    Auto-remediate well-known Leapp inhibitors
+                     (explicit PermitRootLogin, pam_pkcs11 removal answer)
+  -h, --help         Show this help
+EOF
+}
+
+require_root() {
+    (( EUID == 0 )) || die "Must be run as root"
+}
+
+# Prevent two instances (e.g. two admins / cron + manual) from running at once
+acquire_lock() {
+    exec 9>"$LOCK_FILE"
+    flock -n 9 || die "Another instance is already running (lock: ${LOCK_FILE})"
+}
+
+# Log may contain sensitive paths/output - keep it root-only
+init_log() {
+    ( umask 077; touch "$LOG_FILE" )
+    chmod 600 "$LOG_FILE"
+}
+
+validate_target() {
+    [[ $TARGET =~ ^8\.[0-9]+$ ]] || die "Invalid --target '${TARGET}' (expected e.g. 8.10)"
+}
+
+confirm() {
+    if (( ASSUME_YES )); then
+        return 0
+    fi
+    [[ -t 0 ]] || die "Not running on a terminal - use --yes for non-interactive mode"
+    local answer
+    read -r -p "$1 [y/N] " answer
+    [[ $answer =~ ^[Yy]$ ]] || die "Aborted by user"
+}
+
+reboot_now() {
+    if (( AUTO_REBOOT )); then
+        info "Rebooting in 10 seconds (Ctrl+C to abort)..."
+        sleep 10
+        systemctl reboot
+    else
+        warn "Reboot required. Run 'systemctl reboot' when ready."
+    fi
+}
+
+# --------------------------------------------------------------------------
+# Checks
+# --------------------------------------------------------------------------
+os_release_value() {
+    awk -F= -v key="$1" '$1 == key { gsub(/"/, "", $2); print $2 }' /etc/os-release
+}
+
+check_os() {
+    [[ -r /etc/os-release ]] || die "/etc/os-release not found"
+    local id version_id
+    id=$(os_release_value ID)
+    version_id=$(os_release_value VERSION_ID)
+
+    case "$id" in
+        rhel) ;;
+        centos|ol|rocky|almalinux)
+            die "Detected '${id}'. Leapp from Red Hat supports RHEL only - use AlmaLinux ELevate for CentOS/Oracle/Rocky." ;;
+        *)
+            die "Unsupported distribution: '${id}'" ;;
+    esac
+
+    [[ $version_id == 7.* ]] || die "This script upgrades RHEL 7 only (found ${version_id})"
+    info "OS check OK: RHEL ${version_id}"
+}
+
+require_79() {
+    local version_id
+    version_id=$(os_release_value VERSION_ID)
+    [[ $version_id == "7.9" ]] || die "RHEL 7.9 is required (found ${version_id}). Run '${SCRIPT_NAME} prepare' first."
+}
+
+check_arch() {
+    local arch
+    arch=$(uname -m)
+    case "$arch" in
+        x86_64|ppc64le|s390x) info "Architecture check OK: ${arch}" ;;
+        *) die "Unsupported architecture for the 7->8 Leapp upgrade: ${arch}" ;;
+    esac
+}
+
+check_subscription() {
+    command -v subscription-manager >/dev/null 2>&1 || die "subscription-manager is not installed"
+    subscription-manager identity >/dev/null 2>&1 \
+        || die "System is not registered. Run: subscription-manager register --auto-attach"
+    subscription-manager status >/dev/null 2>&1 \
+        || warn "'subscription-manager status' is not 'Current' - verify entitlements/repos"
+    info "Subscription check OK"
+}
+
+check_space() {
+    local free_var free_boot
+    free_var=$(df -Pm /var | awk 'NR==2 {print $4}')
+    free_boot=$(df -Pm /boot | awk 'NR==2 {print $4}')
+    if (( free_var < MIN_FREE_VAR_MB )); then
+        die "/var has ${free_var} MB free, at least ${MIN_FREE_VAR_MB} MB required"
+    fi
+    if (( free_boot < MIN_FREE_BOOT_MB )); then
+        die "/boot has ${free_boot} MB free, at least ${MIN_FREE_BOOT_MB} MB required"
+    fi
+    info "Disk space check OK (/var: ${free_var} MB, /boot: ${free_boot} MB free)"
+}
+
+require_leapp() {
+    command -v leapp >/dev/null 2>&1 || die "leapp is not installed - run '${SCRIPT_NAME} prepare'"
+}
+
+# --------------------------------------------------------------------------
+# State snapshot (used by the "post" command for comparison)
+# --------------------------------------------------------------------------
+save_state() {
+    local stamp dir
+    stamp=$(date +%Y%m%d-%H%M%S)
+    dir="/root/rhel7-state-${stamp}"
+    # etc-backup.tar.gz contains /etc/shadow, SSH host keys, etc. - root only
+    install -d -m 0700 "$dir"
+
+    info "Saving pre-upgrade state to ${dir}"
+    rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | sort > "${dir}/rpm-qa.txt"
+    systemctl list-unit-files --state=enabled --no-legend --no-pager \
+        | awk '{print $1}' | sort > "${dir}/enabled-units.txt"
+    ss -tln | awk 'NR>1 {print $4}' | sort -u > "${dir}/listening.txt"
+    ip -o addr show > "${dir}/ip-addr.txt"
+    mount > "${dir}/mounts.txt"
+    cp -a /etc/fstab "${dir}/fstab"
+    tar -czf "${dir}/etc-backup.tar.gz" -C / etc 2>/dev/null \
+        || warn "tar of /etc reported warnings (files changed while reading?)"
+
+    printf '%s\n' "$dir" > "$STATE_POINTER"
+}
+
+# --------------------------------------------------------------------------
+# Leapp report handling
+# --------------------------------------------------------------------------
+# NOTE: called as  n=$(count_inhibitors)  - a die/exit inside $(...) would only
+# terminate the subshell, so we return non-zero instead and let "set -e" in the
+# caller abort. Never call it as "local n=$(...)" (that masks the exit code).
+count_inhibitors() {
+    if [[ ! -s $LEAPP_REPORT ]]; then
+        log ERROR "Leapp report ${LEAPP_REPORT} is missing or empty"
+        return 1
+    fi
+    grep -c 'Risk Factor: high (inhibitor)' "$LEAPP_REPORT" || true
+}
+
+show_inhibitors() {
+    warn "Inhibitors found - the upgrade cannot start until they are resolved:"
+    grep -A1 'Risk Factor: high (inhibitor)' "$LEAPP_REPORT" \
+        | grep '^Title:' | sed 's/^/    /' >&2 || true
+    warn "Full report: ${LEAPP_REPORT}"
+}
+
+run_preupgrade() {
+    local rc=0
+    info "Running: leapp preupgrade --target ${TARGET}"
+    leapp preupgrade --target "$TARGET" 2>&1 | tee -a "$LOG_FILE" || rc=$?
+    info "leapp preupgrade finished (exit code ${rc})"
+}
+
+fix_permit_root_login() {
+    local cfg=/etc/ssh/sshd_config backup tmp
+    if grep -Eq '^[[:space:]]*PermitRootLogin[[:space:]]' "$cfg"; then
+        return 0
+    fi
+    warn "Adding explicit 'PermitRootLogin yes' to ${cfg} (RHEL 7 default behaviour)."
+    warn "Review this setting after the upgrade - RHEL 8 default is 'prohibit-password'."
+
+    backup="${cfg}.bak-$(date +%s)"
+    cp -a "$cfg" "$backup"
+    tmp=$(mktemp)
+
+    # Global directive must go BEFORE the first "Match" block, otherwise it
+    # would only apply to that Match block (and Leapp would still complain).
+    awk -v msg="# Added by ${SCRIPT_NAME}: explicit value required by Leapp" '
+        !done && /^[[:space:]]*Match[[:space:]]/ { print msg; print "PermitRootLogin yes"; print ""; done = 1 }
+        { print }
+        END { if (!done) { print ""; print msg; print "PermitRootLogin yes" } }
+    ' "$cfg" > "$tmp"
+
+    # Write in place (keeps owner, mode and SELinux context of the original)
+    cat "$tmp" > "$cfg"
+    rm -f "$tmp"
+
+    if ! sshd -t; then
+        cat "$backup" > "$cfg"
+        die "sshd -t failed after the change - ${cfg} restored from ${backup}"
+    fi
+}
+
+apply_known_fixes() {
+    info "Applying known remediations (--fix-known)"
+    [[ -s $LEAPP_REPORT ]] || die "Leapp report ${LEAPP_REPORT} is missing - run 'preupgrade' first"
+    if grep -qi 'remote login using root' "$LEAPP_REPORT"; then
+        fix_permit_root_login
+    fi
+    if grep -qi 'pam_pkcs11' "$LEAPP_REPORT"; then
+        warn "Confirming removal of the pam_pkcs11 module (not available in RHEL 8)"
+        warn "Smart-card login via pam_pkcs11 will stop working. Referenced in:"
+        grep -rl pam_pkcs11 /etc/pam.d/ 2>/dev/null | sed 's/^/    /' >&2 || true
+        leapp answer --section remove_pam_pkcs11_module_check.confirm=True
+    fi
+}
+
+# --------------------------------------------------------------------------
+# Commands
+# --------------------------------------------------------------------------
+cmd_check() {
+    require_root
+    check_os
+    check_arch
+    check_subscription
+    check_space
+    info "All sanity checks passed"
+}
