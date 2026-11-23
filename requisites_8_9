@@ -1,0 +1,16 @@
+#before start script
+Disable root login via ssh
+rpm -e python2-leapp-0.17.0-2.el7_9.noarch
+sshd -T | grep -i permitrootlogin
+grep -nEi '^[[:space:]]*PermitRootLogin' /etc/ssh/sshd_config
+cp -p /etc/ssh/sshd_config \
+/etc/ssh/sshd_config.pre-leapp
+leapp answer --section check_vdo.confirm=True
+[root@localhost joro]# grep -n 'AllowZoneDrifting' /etc/firewalld/firewalld.conf
+74:# AllowZoneDrifting
+84:AllowZoneDrifting=yes
+[root@localhost joro]# sed -i 's/^AllowZoneDrifting=.*/AllowZoneDrifting=no/' \
+> /etc/firewalld/firewalld.conf
+[root@localhost joro]# grep -n 'AllowZoneDrifting' /etc/firewalld/firewalld.conf
+74:# AllowZoneDrifting
+84:AllowZoneDrifting=no
