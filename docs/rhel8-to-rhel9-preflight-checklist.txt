@@ -1,0 +1,184 @@
+RHEL 8 TO RHEL 9 — PREFLIGHT COMMAND CHECKLIST
+================================================
+
+Purpose
+-------
+Read-only diagnostics and carefully guarded preparation before running:
+  scripts/rhel8-to-rhel9.sh
+
+Run as root. This checklist does NOT start the upgrade and does NOT
+automatically remove packages, change network drivers, convert VDO devices,
+or reboot the host.
+
+IMPORTANT
+---------
+1. Take and verify a recoverable full backup or VM snapshot.
+2. Ensure out-of-band/console access and a tested alternative admin login.
+3. Run the commands in order and review the output.
+4. Do not run leapp upgrade while any inhibitor remains.
+5. Do not blindly remove third-party packages or change NIC drivers.
+
+1. SYSTEM AND VIRTUALIZATION BASELINE
+-------------------------------------
+date
+cat /etc/redhat-release
+uname -r
+systemd-detect-virt
+if [ -d /sys/firmware/efi ]; then echo "Boot mode: UEFI"; else echo "Boot mode: Legacy BIOS"; fi
+
+2. SSH ROOT LOGIN CHECK
+-----------------------
+sshd -T | grep -i permitrootlogin
+grep -RniE '^[[:space:]]*PermitRootLogin' \
+  /etc/ssh/sshd_config /etc/ssh/sshd_config.d/ 2>/dev/null
+
+Interpretation:
+- "permitrootlogin yes" means remote root login is allowed.
+- Do not disable root login until a separate sudo-capable account has been
+  tested in a second SSH session and console/out-of-band access is available.
+- The Leapp root-login messages are high-risk warnings; the password-login
+  warning is not necessarily an inhibitor.
+
+3. FIREWALLD AllowZoneDrifting
+------------------------------
+grep -nE '^[[:space:]]*AllowZoneDrifting=' /etc/firewalld/firewalld.conf
+grep -n 'AllowZoneDrifting' /etc/firewalld/firewalld.conf
+
+If the active setting is "yes", back up and set it to "no":
+
+cp -p /etc/firewalld/firewalld.conf \
+  /etc/firewalld/firewalld.conf.pre-leapp
+
+if grep -qE '^[[:space:]]*AllowZoneDrifting=' /etc/firewalld/firewalld.conf; then
+  sed -i 's/^[[:space:]]*AllowZoneDrifting=.*/AllowZoneDrifting=no/' \
+    /etc/firewalld/firewalld.conf
+else
+  printf '\nAllowZoneDrifting=no\n' >> /etc/firewalld/firewalld.conf
+fi
+
+Verify:
+grep -n 'AllowZoneDrifting' /etc/firewalld/firewalld.conf
+firewall-cmd --check-config
+
+Expected: AllowZoneDrifting=no and firewall-cmd --check-config succeeds.
+Do not restart firewalld solely for the Leapp assessment. Review the impact
+of changed zone-drifting behavior under your firewall policy.
+
+Rollback, if required:
+cp -p /etc/firewalld/firewalld.conf.pre-leapp \
+  /etc/firewalld/firewalld.conf
+firewall-cmd --check-config
+
+4. THIRD-PARTY / UNSIGNED PACKAGE REVIEW
+----------------------------------------
+rpm -qi kernel-workaround
+rpm -qi leapp-repository-deps-el8
+
+rpm -q --whatrequires kernel-workaround
+rpm -q --whatrequires leapp-repository-deps-el8
+
+Preview only — this does NOT remove packages:
+dnf remove --assumeno kernel-workaround leapp-repository-deps-el8
+
+Review the complete DNF transaction. Cancel if it proposes removing
+unrelated, critical, or application packages. Do not use rpm -e --nodeps
+or dnf --allowerasing as a shortcut.
+
+5. e1000 KERNEL DRIVER / NETWORK CHECK
+--------------------------------------
+lsmod | grep -E '^e1000(_e)?[[:space:]]' || true
+ip -br link
+
+for i in $(ls /sys/class/net | grep -v '^lo$'); do
+  echo "===== $i ====="
+  ethtool -i "$i" 2>/dev/null
+done
+
+lspci -nnk | grep -A4 -i ethernet
+
+Leapp reported the e1000 driver as not maintained in RHEL 9. Identify the
+actual NIC and hypervisor before deciding what to do:
+- VMware: assess migration to vmxnet3.
+- Proxmox/KVM: assess migration to VirtIO.
+- Physical host: verify the supported RHEL 9 driver for the exact adapter.
+
+Do not unload e1000 or change the virtual NIC remotely without console access,
+a maintenance plan, and a tested rollback path. The repeated e1000 entry in
+the report should be correlated with actual devices/interfaces.
+
+6. VDO AND BLOCK DEVICE CHECK
+-----------------------------
+rpm -q vdo
+lsblk -o NAME,TYPE,SIZE,FSTYPE,MOUNTPOINT
+lvs -a -o lv_name,vg_name,lv_attr,segtype
+vdo status
+
+A missing vdo package or an unsuccessful "vdo status" alone does not prove
+that there are no VDO devices. Correlate the block-device and LVM output.
+Do not convert any VDO device as part of this checklist.
+
+Inspect the Leapp answer file:
+cat /var/log/leapp/answerfile
+
+If it contains:
+  [check_vdo]
+  confirm = True
+
+that is an assertion that all VDO devices are already managed by LVM or that
+no VDO devices exist. Set/retain this answer only after verifying that claim.
+
+7. LVM FILTER REVIEW
+--------------------
+grep -nE '^[[:space:]]*(filter|global_filter)' /etc/lvm/lvm.conf
+
+Review any configured filter/global_filter against the actual disks and
+volumes. Do not modify the filter without understanding which devices it
+allows or rejects.
+
+8. CURRENT LEAPP REPORT
+-----------------------
+grep -i -A12 -B4 inhibitor /var/log/leapp/leapp-report.txt
+less /var/log/leapp/leapp-report.txt
+less /var/log/leapp/answerfile
+
+Resolve every inhibitor and review high-risk warnings before proceeding.
+Informational messages such as excluded repositories are not automatically
+inhibitors. Enable an excluded repository only when a required package needs
+it and the repository is supported/approved for the upgrade.
+
+9. RE-RUN PREUPGRADE
+--------------------
+Only after reviewing the checks and applying approved remediation:
+
+leapp preupgrade
+
+Then review the new report (not an older report):
+less /var/log/leapp/leapp-report.txt
+grep -i -A12 -B4 inhibitor /var/log/leapp/leapp-report.txt
+
+Do not run the upgrade if any inhibitor remains. A successful preupgrade
+assessment is not a substitute for backup, application validation, or the
+current Red Hat upgrade procedure.
+
+10. RUN THE PROJECT HELPER
+--------------------------
+From the repository checkout, after all preflight checks and report review:
+
+chmod 700 scripts/rhel8-to-rhel9.sh
+./scripts/rhel8-to-rhel9.sh --check
+
+Use the helper's documented stages separately:
+  ./scripts/rhel8-to-rhel9.sh --prepare
+  ./scripts/rhel8-to-rhel9.sh --preupgrade
+  ./scripts/rhel8-to-rhel9.sh --upgrade
+
+Run each stage only when its prerequisites are met. Review the helper's
+current README/docs and prompts. The --upgrade stage must only be run in an
+approved maintenance window after all inhibitors are resolved.
+
+Useful logs:
+  /var/log/leapp/leapp-report.txt
+  /var/log/leapp/answerfile
+  /var/log/rhel8-to-rhel9-upgrade.log
+
+END
