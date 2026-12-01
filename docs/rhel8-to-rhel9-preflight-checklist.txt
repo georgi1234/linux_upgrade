@@ -182,3 +182,16 @@ Useful logs:
   /var/log/rhel8-to-rhel9-upgrade.log
 
 END
+
+
+
+subscription-manager register --org A1 --activationkey leapp7-8prod
+
+subscription-manager register --org A1 --activationkey leapp7-8nonprod
+
+subscription-manager repos --enable=rhel-7-server-extras-rpms
+ 
+subscription-manager register --org A1 --activationkey leapp8-9prod
+
+subscription-manager register --org A1 --activationkey leapp8-9nonprod
+ 
